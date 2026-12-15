@@ -1,0 +1,46 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isStaff() {
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        request.auth.token.role == 'admin' ||
+        request.auth.token.role == 'worker'
+      );
+    }
+
+    function isOwner() {
+      return isSignedIn()
+        && resource != null
+        && resource.metadata != null
+        && resource.metadata.uploadedByUid == request.auth.uid;
+    }
+
+    match /blackspots/{fileName} {
+      // Allow single-file reads only for the report owner or authorized staff claims
+      allow get: if isOwner() || isStaff();
+      allow list: if false;
+
+      // Allow authenticated users to create new evidence photos only (immutable once uploaded)
+      allow create: if isSignedIn()
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*')
+        && request.resource.metadata != null
+        && request.resource.metadata.uploadedByUid == request.auth.uid;
+
+      // Prevent overwriting or deleting existing evidence photos from client apps
+      allow update, delete: if false;
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

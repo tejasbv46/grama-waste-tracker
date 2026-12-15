@@ -13,11 +13,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.android.gms.maps.model.CameraPosition
-import com.google.android.gms.maps.model.LatLng
-import com.google.maps.android.compose.*
 import com.example.grama_wastetracker.ui.theme.GramawasteTrackerTheme
+import com.google.firebase.FirebaseApp
 import com.google.firebase.database.*
+import org.maplibre.android.MapLibre
 
 object AppStrings {
     val liveMap = mapOf("en" to "Live Map", "kn" to "ನೇರ ನಕ್ಷೆ")
@@ -44,6 +43,7 @@ object AppStrings {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        MapLibre.getInstance(applicationContext)
         setContent {
             GramawasteTrackerTheme {
                 MainApp()
@@ -127,13 +127,14 @@ fun MainApp() {
 
 @Composable
 fun MapScreen(language: String) {
-    var tractorLat by remember { mutableDoubleStateOf(12.9716) }
-    var tractorLng by remember { mutableDoubleStateOf(77.5946) }
-    var statusText by remember { mutableStateOf("") }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val firebaseAvailable = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
+    var tractorLat by remember { mutableDoubleStateOf(LocalWasteStore.tractorLat) }
+    var tractorLng by remember { mutableDoubleStateOf(LocalWasteStore.tractorLng) }
+    var isTractorActive by remember { mutableStateOf(!firebaseAvailable && LocalWasteStore.tractorStatus == "active") }
 
-    statusText = AppStrings.fetching[language]!!
-
-    LaunchedEffect(Unit) {
+    LaunchedEffect(firebaseAvailable) {
+        if (!firebaseAvailable) return@LaunchedEffect
         val db = FirebaseDatabase.getInstance()
         val ref = db.getReference("tractor")
         ref.addValueEventListener(object : ValueEventListener {
@@ -145,31 +146,35 @@ fun MapScreen(language: String) {
                     tractorLat = lat
                     tractorLng = lng
                 }
-                statusText = if (status == "active")
-                    AppStrings.tractorNearby[language]!!
-                else
-                    AppStrings.fetching[language]!!
+                isTractorActive = status == "active"
             }
             override fun onCancelled(error: DatabaseError) {}
         })
     }
 
-    val tractorPosition = LatLng(tractorLat, tractorLng)
-    val cameraPositionState = rememberCameraPositionState {
-        position = CameraPosition.fromLatLngZoom(tractorPosition, 15f)
-    }
+    val statusText = if (isTractorActive)
+        AppStrings.tractorNearby[language]!!
+    else
+        AppStrings.fetching[language]!!
+
+    val tractorPins = listOf(
+        MapPinData(
+            lat = tractorLat,
+            lng = tractorLng,
+            title = "Kachara Gaadi",
+            snippet = "Waste Collection Tractor",
+            isTractor = true
+        )
+    )
 
     Box(modifier = Modifier.fillMaxSize()) {
-        GoogleMap(
-            modifier = Modifier.fillMaxSize(),
-            cameraPositionState = cameraPositionState
-        ) {
-            Marker(
-                state = MarkerState(position = tractorPosition),
-                title = "Kachara Gaadi",
-                snippet = "Waste Collection Tractor"
-            )
-        }
+        OpenFreeMapView(
+            centerLat = tractorLat,
+            centerLng = tractorLng,
+            zoom = 15.0,
+            pins = tractorPins,
+            modifier = Modifier.fillMaxSize()
+        )
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -273,6 +278,18 @@ fun ReportScreen(language: String) {
         Button(
             onClick = {
                 isUploading = true
+                if (FirebaseApp.getApps(context).isEmpty()) {
+                    LocalWasteStore.blackspots.add(
+                        Blackspot(
+                            lat = 12.9716,
+                            lng = 77.5946,
+                            description = description
+                        )
+                    )
+                    isUploading = false
+                    submitted = true
+                    return@Button
+                }
                 val db = FirebaseDatabase.getInstance()
                 val ref = db.getReference("blackspots")
                 val key = ref.push().key ?: return@Button
@@ -291,6 +308,8 @@ fun ReportScreen(language: String) {
                             isUploading = false
                             submitted = true
                         }
+                    }.addOnFailureListener {
+                        isUploading = false
                     }
                 } else {
                     val report = mapOf(

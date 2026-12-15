@@ -1,0 +1,8 @@
+{
+  "name": "Grama Waste Tracker",
+  "description": "Village waste collection tracker with live tractor map, blackspot reporting, waste separation guide, and Panchayat admin dashboard in English and Kannada.",
+  "requestFramePermissions": [
+    "camera",
+    "geolocation"
+  ]
+}

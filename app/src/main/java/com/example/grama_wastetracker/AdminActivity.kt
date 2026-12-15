@@ -8,10 +8,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.android.gms.maps.model.BitmapDescriptorFactory
-import com.google.android.gms.maps.model.CameraPosition
-import com.google.android.gms.maps.model.LatLng
-import com.google.maps.android.compose.*
+import androidx.compose.ui.platform.LocalContext
+import com.google.firebase.FirebaseApp
 import com.google.firebase.database.*
 
 data class Blackspot(
@@ -20,14 +18,24 @@ data class Blackspot(
     val description: String = ""
 )
 
+object LocalWasteStore {
+    var tractorLat by mutableDoubleStateOf(12.9716)
+    var tractorLng by mutableDoubleStateOf(77.5946)
+    var tractorStatus by mutableStateOf("active")
+    val blackspots = mutableStateListOf<Blackspot>()
+}
+
 @Composable
 fun AdminScreen(language: String) {
-    var blackspots by remember { mutableStateOf(listOf<Blackspot>()) }
-    var tractorLat by remember { mutableStateOf(12.9716) }
-    var tractorLng by remember { mutableStateOf(77.5946) }
+    val context = LocalContext.current
+    val firebaseAvailable = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
+    var firebaseBlackspots by remember { mutableStateOf(listOf<Blackspot>()) }
+    var firebaseTractorLat by remember { mutableStateOf(12.9716) }
+    var firebaseTractorLng by remember { mutableStateOf(77.5946) }
 
-    // Fetch blackspots from Firebase
-    LaunchedEffect(Unit) {
+    // Fetch blackspots from Firebase when configured
+    LaunchedEffect(firebaseAvailable) {
+        if (!firebaseAvailable) return@LaunchedEffect
         val db = FirebaseDatabase.getInstance()
 
         // Listen to blackspots
@@ -41,7 +49,7 @@ fun AdminScreen(language: String) {
                         val desc = child.child("description").getValue(String::class.java) ?: ""
                         list.add(Blackspot(lat, lng, desc))
                     }
-                    blackspots = list
+                    firebaseBlackspots = list
                 }
                 override fun onCancelled(error: DatabaseError) {}
             })
@@ -50,48 +58,50 @@ fun AdminScreen(language: String) {
         db.getReference("tractor")
             .addValueEventListener(object : ValueEventListener {
                 override fun onDataChange(snapshot: DataSnapshot) {
-                    tractorLat = snapshot.child("lat")
+                    firebaseTractorLat = snapshot.child("lat")
                         .getValue(Double::class.java) ?: 12.9716
-                    tractorLng = snapshot.child("lng")
+                    firebaseTractorLng = snapshot.child("lng")
                         .getValue(Double::class.java) ?: 77.5946
                 }
                 override fun onCancelled(error: DatabaseError) {}
             })
     }
 
-    val cameraPositionState = rememberCameraPositionState {
-        position = CameraPosition.fromLatLngZoom(
-            LatLng(12.9716, 77.5946), 13f
+    val blackspots = if (firebaseAvailable) firebaseBlackspots else LocalWasteStore.blackspots
+    val tractorLat = if (firebaseAvailable) firebaseTractorLat else LocalWasteStore.tractorLat
+    val tractorLng = if (firebaseAvailable) firebaseTractorLng else LocalWasteStore.tractorLng
+
+    val pins = buildList {
+        add(
+            MapPinData(
+                lat = tractorLat,
+                lng = tractorLng,
+                title = "Kachara Gaadi",
+                snippet = "Live Tractor Location",
+                isTractor = true
+            )
         )
+        blackspots.forEach { spot ->
+            add(
+                MapPinData(
+                    lat = spot.lat,
+                    lng = spot.lng,
+                    title = if (language == "en") "Blackspot" else "ಕಪ್ಪು ಚುಕ್ಕೆ",
+                    snippet = spot.description,
+                    isTractor = false
+                )
+            )
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        GoogleMap(
-            modifier = Modifier.fillMaxSize(),
-            cameraPositionState = cameraPositionState
-        ) {
-            // Tractor marker (green)
-            Marker(
-                state = MarkerState(LatLng(tractorLat, tractorLng)),
-                title = "Kachara Gaadi",
-                snippet = "Live Tractor Location",
-                icon = BitmapDescriptorFactory.defaultMarker(
-                    BitmapDescriptorFactory.HUE_GREEN
-                )
-            )
-
-            // Blackspot markers (red)
-            blackspots.forEach { spot ->
-                Marker(
-                    state = MarkerState(LatLng(spot.lat, spot.lng)),
-                    title = if (language == "en") "Blackspot" else "ಕಪ್ಪು ಚುಕ್ಕೆ",
-                    snippet = spot.description,
-                    icon = BitmapDescriptorFactory.defaultMarker(
-                        BitmapDescriptorFactory.HUE_RED
-                    )
-                )
-            }
-        }
+        OpenFreeMapView(
+            centerLat = 12.9716,
+            centerLng = 77.5946,
+            zoom = 13.0,
+            pins = pins,
+            modifier = Modifier.fillMaxSize()
+        )
 
         // Stats card at top
         Card(
